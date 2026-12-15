@@ -1,0 +1,12 @@
+project.private.config.json
+node_modules/
+.env*
+*.pem
+*.key
+.screenshots/
+.trae*/
+*.cmd
+嘉靖模拟器_参考资料/
+续章资料/
+design-atlas/
+汉匈战争游戏机制需求规格说明书_*.pdf

@@ -44,9 +44,9 @@ aside{background:var(--paper);border:1px solid var(--line);border-radius:8px;pad
 <div class="court-actions"><button id="palace" aria-describedby="palace-detail"></button><button id="dao" aria-describedby="dao-detail"></button><button id="relief" aria-pressed="false" aria-describedby="relief-detail"></button><button id="recruit">增补严阁老</button><button id="alchemy"></button></div>
 <p id="relief-result" role="status" hidden></p>
 <details><summary>国策说明</summary>
-<p id="palace-detail">每修一座宫殿，严党征敛扩到更多州县。国策生效时，严阁老绕宫殿巡游，平民繁殖率由 80% 降至 56%，每秒有 5% 概率征用一名平民。</p>
+<p id="palace-detail"></p>
 <p id="dao-detail"></p>
-<p id="relief-detail">点场地把银子拨入赈灾棚。严阁老每次进棚截走当前余款的 20%，少于 100 两则拿完。每批百姓用 90 两添 9 人。</p></details>
+<p id="relief-detail">平民每次最多领开棚总额的 2%，新增最多 10 人。全体存活平民均分，超出身价上限的银子留在棚里。严阁老截走余款的 20%，少于 100 两则拿完。</p></details>
 </section>
 <div class="layout">
 <figure class="arena"><div class="arena-scene">
@@ -72,8 +72,9 @@ aside{background:var(--paper);border:1px solid var(--line);border-radius:8px;pad
 <small>近 60 秒的种群变化</small>
 <p id="recovery">平民不足 2 人持续 3 秒，流民迁入至 4 人。</p>
 <p>严阁老吞食平民后长大，半径达到 30 时繁殖一位。</p>
+<section class="section"><h2>清流</h2><p id="qing-status"></p><p id="citizen-wealth-limit"></p><p>受保护的平民遇袭时交出一半身价，同一人每 3 秒最多交一次。双亲可每隔 3 秒为一胎传下身价。平民身价上限随宫殿数量提高，超出上限的银子舍去。<span id="birth-overflow-detail"></span></p></section>
 <section class="section"><h2>海瑞事件</h2><p id="event" aria-live="polite"></p>
-<p>沙盒操作。严阁老至少 3 位且严／民比例达到 30% 时，海瑞登场。海瑞在场 18 秒。被清洗的严阁老按体积返还平民。</p></section>
+<p>严阁老至少 3 位且严／民比例达到 30% 时，海瑞登场 18 秒。查办时按被清洗者的体积救回平民，私银的一半退给百姓，另一半损耗。</p></section>
 </aside></div></main>
 <script>
 'use strict';
@@ -96,15 +97,21 @@ const yanGrowth = 2;
 const yanMaxRadius = 40 * Math.cbrt(2);
 const yanSplitRadius = 30;
 const yanParentRadius = 22;
-const palacePrices = [300, 1200, 8500, 65000, 425000, 3500000];
+const palacePrices = [300, 4700, 45000, 450000, 1500000, 2000000];
 const alchemyPrices = [1000000, 2000000, 3000000];
-const tributeMultipliers = [1, 2, 7, 25, 90, 240, 400];
 const silverPerCitizen = 10;
+const qingRadiusFractions = [.8, .84, .88, .92, .96, 1, 1];
+const qingMaxRadius = Math.min(width, height) / 3;
+const protectedBirthCooldown = 3 * rate;
+const protectionFeeCooldown = 3 * rate;
+const citizenWealthCaps = [30, 750, 3750, 18750, 33000, 66000, 100000];
+const daoStartingCooldown = 12.5 * rate;
+const daoCooldownReduction = 1.5 * rate;
+const overflowRetention = .26;
 const shelterTheftRate = .2;
 const shelterTakeAllBelow = 100;
 const shelterRadius = 26;
-const shelterNewcomers = 9;
-const shelterMealCost = shelterNewcomers * silverPerCitizen;
+const shelterNewcomers = 10;
 const formatNumber = new Intl.NumberFormat('en-US', {maximumFractionDigits: 0});
 const formatSilver = new Intl.NumberFormat('en-US', {maximumFractionDigits: 2});
 const startingSilver = 15;
@@ -118,18 +125,19 @@ const roles = {
 };
 const policies = {
   palace: {name: '造宫殿', duration: 10 * rate, cooldown: 10 * rate},
-  dao: {name: '倒严', duration: 10 * rate, cooldown: 12.5 * rate}
+  dao: {name: '倒严', duration: 10 * rate}
 };
 const roleNames = Object.keys(roles);
 const speedButtons = [...document.querySelectorAll('[data-speed]')];
 let balls, tick, policy, policyEnd, ready, haiReady, history, silver, lowPopulationSince, palacesBuilt;
 let alchemySteps, palaceSpent, alchemySpent, shelters, placingShelter;
+let qing, protectedContacts;
 let speed = 0.5;
 let paused = false;
 let accumulator = 0;
 let lastTime = null;
 
-function spawn(type, x, y, newborn = false) {
+function spawn(type, x, y, newborn = false, worth = silverPerCitizen) {
   if (type === 'civ' && balls.filter(ball => ball.type === 'civ' && !ball.dead).length >= citizenLimit) return;
   const {radius, speed: pace} = roles[type];
   const angle = Math.random() * Math.PI * 2;
@@ -138,6 +146,9 @@ function spawn(type, x, y, newborn = false) {
     y: y ?? radius + Math.random() * (height - 2 * radius),
     vx: Math.cos(angle) * pace, vy: Math.sin(angle) * pace,
     mature: newborn ? tick + 1.5 * rate : tick, loot: 0,
+    worth: Math.min(worth, citizenWealthCap()),
+    nextProtectedBirth: 0,
+    nextProtectionFee: 0,
     expires: type === 'hai' ? tick + haiLifetime * rate : Infinity
   };
   contain(ball);
@@ -150,6 +161,10 @@ function reset() {
   tick = 0;
   silver = startingSilver;
   palacesBuilt = 0;
+  const angle = Math.random() * Math.PI * 2;
+  qing = {x: width / 2, y: height / 2, radius: 12, silver: 0, pace: roles.yan.speed,
+    vx: Math.cos(angle) * roles.yan.speed, vy: Math.sin(angle) * roles.yan.speed};
+  protectedContacts = new Map();
   alchemySteps = 0;
   palaceSpent = 0;
   alchemySpent = 0;
@@ -160,6 +175,8 @@ function reset() {
   policyEnd = 0;
   ready = Object.fromEntries(Object.keys(policies).map(id => [id, 0]));
   setReliefStatus('');
+  byId('birth-overflow-detail').textContent = '人口满额时，未出生者的身价损耗 ' +
+    formatSilver.format((1 - overflowRetention) * 100) + '%，其余平分给现存平民，每人所得向下取整。';
   haiReady = 0;
   history = [];
   accumulator = 0;
@@ -214,9 +231,30 @@ function bounce(a, b, nx, ny, overlap, approach) {
   contain(b);
 }
 
+function qingRadius() {
+  return qingMaxRadius * qingRadiusFractions[palacesBuilt];
+}
+
+function isProtected(citizen) {
+  return Math.hypot(citizen.x - qing.x, citizen.y - qing.y) <= qingRadius() + citizen.radius;
+}
+
+function inheritanceRatio() {
+  return 1.5 + 8.5 * qing.silver / (qing.silver + 150);
+}
+
+function citizenWealthCap() {
+  return citizenWealthCaps[palacesBuilt];
+}
+
+function addCitizenWealth(citizen, amount) {
+  citizen.worth = Math.min(citizen.worth + amount, citizenWealthCap());
+}
+
 function collisions() {
   const births = [];
   const purges = [];
+  const nextContacts = new Map();
   const cellSize = Math.ceil(2 * yanMaxRadius);
   const columns = Math.ceil(width / cellSize);
   const rows = Math.ceil(height / cellSize);
@@ -252,9 +290,24 @@ function collisions() {
           yan.dead = true;
           purges.push(yan);
         }
+        else if (isProtected(other)) {
+          if (!nextContacts.has(other)) nextContacts.set(other, new Set());
+          nextContacts.get(other).add(yan);
+          if (tick >= other.nextProtectionFee && !protectedContacts.get(other)?.has(yan)) {
+            const payment = other.worth / 2;
+            other.worth -= payment;
+            qing.silver += payment;
+            other.nextProtectionFee = tick + protectionFeeCooldown;
+          }
+          const distance = Math.sqrt(distanceSquared);
+          const nx = distance ? dx / distance : 1;
+          const ny = distance ? dy / distance : 0;
+          const approach = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+          bounce(a, b, nx, ny, touching - distance, approach);
+        }
         else {
           other.dead = true;
-          yan.loot += silverPerCitizen * tributeMultipliers[palacesBuilt];
+          yan.loot += other.worth;
           yan.radius = Math.min(yanMaxRadius, yan.radius + yanGrowth);
           const length = Math.hypot(other.x - yan.x, other.y - yan.y);
           if (length) {
@@ -280,25 +333,51 @@ function collisions() {
           tick >= a.mature && tick >= b.mature) {
         const twins = policy === 'dao' && Math.random() < .5;
         const chance = policy === 'palace' ? baseBirthChance * (1 - palaceBirthReduction) : baseBirthChance;
-        if (twins || Math.random() < chance) births.push(a);
-        if (twins) births.push(b);
+        if (twins || Math.random() < chance) births.push({a, b, twins});
       }
       bounce(a, b, nx, ny, touching - distance, approach);
     }
   }
+  protectedContacts = nextContacts;
   balls = balls.filter(ball => !ball.dead);
   for (const yan of purges) {
     const sizeRatio = yan.radius / roles.civ.radius;
     const restored = Math.max(1, Math.round(recoveryFraction * sizeRatio ** 3));
+    const recipients = [];
     for (let index = 0; index < restored; index++) {
       const angle = index * 2 * Math.PI / restored;
       const distance = yan.radius + roles.civ.radius;
-      spawn('civ', yan.x + Math.cos(angle) * distance, yan.y + Math.sin(angle) * distance, true);
+      const citizen = spawn('civ', yan.x + Math.cos(angle) * distance, yan.y + Math.sin(angle) * distance, true);
+      if (!citizen) break;
+      recipients.push(citizen);
     }
+    if (!recipients.length) {
+      recipients.push(...balls.filter(ball => ball.type === 'civ').sort((a, b) =>
+        Math.hypot(a.x - yan.x, a.y - yan.y) - Math.hypot(b.x - yan.x, b.y - yan.y)).slice(0, restored));
+    }
+    const refund = yan.loot * .5 / recipients.length;
+    for (const citizen of recipients) addCitizenWealth(citizen, refund);
   }
-  for (const parent of births) {
-    spawn('civ', parent.x, parent.y, true);
+  if (!births.length) return;
+  const citizens = balls.filter(ball => ball.type === 'civ');
+  for (const {a, b, twins} of births) {
+    const inherit = !a.dead && !b.dead && isProtected(a) && isProtected(b) &&
+      tick >= a.nextProtectedBirth && tick >= b.nextProtectedBirth;
+    const worth = inherit ? Math.min(citizenWealthCap(), (a.worth + b.worth) * inheritanceRatio()) : silverPerCitizen;
+    settleBirth(a, worth, citizens);
+    if (inherit) a.nextProtectedBirth = b.nextProtectedBirth = tick + protectedBirthCooldown;
+    if (twins) settleBirth(b, worth, citizens);
   }
+}
+
+function settleBirth(parent, worth, citizens) {
+  if (citizens.length < citizenLimit) {
+    citizens.push(spawn('civ', parent.x, parent.y, true, worth));
+    return;
+  }
+  const share = Math.floor(worth * overflowRetention / citizens.length);
+  if (!share) return;
+  for (const citizen of citizens) addCitizenWealth(citizen, share);
 }
 
 function reproduceYan() {
@@ -360,9 +439,10 @@ function recoverCitizens(counts) {
 
 function moveInCitizens(newcomers) {
   const predators = balls.filter(ball => ball.type === 'yan');
-  let safest = {x: width / 2, y: height / 2, clearance: -Infinity};
+  let safest = {x: qing.x, y: qing.y, clearance: -Infinity};
   for (let x = 64; x <= width - 64; x += 96) {
     for (let y = 64; y <= height - 64; y += 96) {
+      if (Math.hypot(x - qing.x, y - qing.y) > qingRadius() - 27) continue;
       let clearance = Infinity;
       for (const ball of predators) clearance = Math.min(clearance, Math.hypot(ball.x - x, ball.y - y) - ball.radius);
       if (clearance > safest.clearance) safest = {x, y, clearance};
@@ -397,17 +477,48 @@ function updateShelters(counts) {
         ball.loot += stolen;
         setReliefStatus('严阁老截走 ' + formatSilver.format(stolen) + ' 两银子，棚内余 ' + formatSilver.format(shelter.silver) + ' 两');
       } else {
-        if (counts.civ + shelterNewcomers > citizenLimit || shelter.silver + 1e-8 < shelterMealCost) continue;
-        shelter.silver -= shelterMealCost;
+        const newcomers = Math.min(shelterNewcomers, citizenLimit - counts.civ);
+        spawnCitizenGroup(newcomers, shelter.x, shelter.y, 44);
+        counts.civ += newcomers;
+        const payment = distributeShelterSilver(shelter);
+        if (!payment && !newcomers) continue;
         ball.mature = tick + 1.5 * rate;
-        spawnCitizenGroup(shelterNewcomers, shelter.x, shelter.y, 44);
-        counts.civ += shelterNewcomers;
-        setReliefStatus('平民领取赈粮，新增 ' + shelterNewcomers + ' 人 · 棚内支出 ' + shelterMealCost + ' 两');
+        setReliefStatus('平民领取赈粮，新增 ' + newcomers + ' 人 · 棚内支出 ' + formatSilver.format(payment) + ' 两');
       }
     }
     shelter.contacts = contacts;
   }
   shelters = shelters.filter(shelter => shelter.silver > 1e-8);
+}
+
+function distributeShelterSilver(shelter) {
+  const cap = citizenWealthCap();
+  const recipients = balls.filter(ball => ball.type === 'civ' && !ball.dead && ball.worth < cap)
+    .sort((a, b) => b.worth - a.worth);
+  const capacity = recipients.reduce((sum, citizen) => sum + (cap - citizen.worth), 0);
+  const payment = Math.min(shelter.total * .02, shelter.silver, capacity);
+  let remaining = payment;
+  for (const [i, citizen] of recipients.entries()) {
+    const share = Math.min(cap - citizen.worth, remaining / (recipients.length - i));
+    addCitizenWealth(citizen, share);
+    remaining -= share;
+  }
+  shelter.silver -= payment;
+  return payment;
+}
+
+function collideQingWithHai() {
+  const hai = balls.find(ball => ball.type === 'hai' && !ball.dead);
+  if (!hai) return;
+  const dx = hai.x - qing.x;
+  const dy = hai.y - qing.y;
+  const distance = Math.hypot(dx, dy);
+  const overlap = qing.radius + hai.radius - distance;
+  if (overlap < 0) return;
+  const nx = distance ? dx / distance : 1;
+  const ny = distance ? dy / distance : 0;
+  const approach = (qing.vx - hai.vx) * nx + (qing.vy - hai.vy) * ny;
+  bounce(qing, hai, nx, ny, overlap, approach);
 }
 
 function setReliefStatus(message) {
@@ -429,6 +540,23 @@ function palacePrice() {
   return palacePrices[palacesBuilt];
 }
 
+function palaceDraftRate(price) {
+  const firstPrice = palacePrices[0];
+  const costScale = Math.log(price / firstPrice) / Math.log(palacePrices.at(-1) / firstPrice);
+  return Math.round(1 + 4 * costScale);
+}
+
+function draftCitizens(limit) {
+  const citizens = balls.filter(ball => ball.type === 'civ' && !ball.dead);
+  const count = Math.min(limit, citizens.length);
+  for (let i = 0; i < count; i++) {
+    const picked = Math.floor(Math.random() * citizens.length);
+    citizens[picked].dead = true;
+    citizens[picked] = citizens.at(-1);
+    citizens.pop();
+  }
+}
+
 function shelterPrice() {
   return (palacePrice() ?? palacePrices.at(-1)) / 2;
 }
@@ -437,8 +565,15 @@ function canEnactPolicy(id) {
   return !policy && tick >= ready[id] && canSpend(id === 'palace' ? palacePrice() : 0);
 }
 
+function daoCooldown() {
+  return Math.max(policies.dao.duration, daoStartingCooldown - palacesBuilt * daoCooldownReduction);
+}
+
 function step() {
   tick++;
+  qing.x += qing.vx;
+  qing.y += qing.vy;
+  contain(qing);
   for (const ball of balls) {
     if (tick >= ball.expires) {
       ball.dead = true;
@@ -454,13 +589,12 @@ function step() {
     ball.y += ball.vy;
     contain(ball);
   }
-  const {civ} = population();
-  if (policy === 'palace' && (policyEnd - tick) % rate === 0 && Math.random() < .05 && civ) {
-    const citizens = balls.filter(ball => ball.type === 'civ');
-    citizens[Math.floor(Math.random() * citizens.length)].dead = true;
+  if (policy === 'palace' && (policyEnd - tick) % rate === 0) {
+    draftCitizens(palaceDraftRate(palacePrices[palacesBuilt - 1]));
   }
 
   if (policy && tick >= policyEnd) policy = null;
+  collideQingWithHai();
   collisions();
   reproduceYan();
   const counts = population();
@@ -551,6 +685,34 @@ function drawEnding(ending) {
   }
 }
 
+function compactWorth(worth) {
+  if (worth < 1000) return String(Math.floor(worth));
+  const [mantissa, exponent] = worth.toExponential().split('e+');
+  const superscripts = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+  return mantissa[0] + '×10' + [...exponent].map(digit => superscripts[Number(digit)]).join('');
+}
+
+function drawQing() {
+  ctx.save();
+  ctx.fillStyle = '#67b7cf26';
+  ctx.strokeStyle = '#94d0e5';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(qing.x, qing.y, qingRadius(), 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#b0d9e5';
+  ctx.beginPath();
+  ctx.arc(qing.x, qing.y, qing.radius, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.fillStyle = '#183c4a';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('清', qing.x, qing.y);
+  ctx.restore();
+}
+
 function draw() {
   ctx.fillStyle = '#222f28';
   ctx.fillRect(0, 0, width, height);
@@ -558,6 +720,7 @@ function draw() {
   for (let x = 20; x < width; x += 20) {
     for (let y = 20; y < height; y += 20) ctx.fillRect(x, y, 1, 1);
   }
+  drawQing();
   if (policy === 'palace') drawPalace();
   drawShelters();
   ctx.font = 'bold 15px sans-serif';
@@ -571,6 +734,18 @@ function draw() {
     ctx.fill();
     ctx.fillStyle = role.ink;
     ctx.fillText(role.label, ball.x, ball.y);
+  }
+  ctx.font = 'bold 10px sans-serif';
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#222f28';
+  ctx.fillStyle = '#fff3dc';
+  for (const ball of balls) {
+    if (ball.type !== 'civ') continue;
+    const label = compactWorth(ball.worth);
+    const x = Math.max(16, Math.min(width - 16, ball.x));
+    const y = ball.y + (ball.y < height - 21 ? 17 : -17);
+    ctx.strokeText(label, x, y);
+    ctx.fillText(label, x, y);
   }
 
   const counts = population();
@@ -612,9 +787,15 @@ function draw() {
       ' · 下一座 ' + formatNumber.format(palacePrice()) + ' 两') : '';
     button.textContent = details.name + price + suffix;
   }
-  byId('dao-detail').textContent = '按缩减体积比例查抄私银。京城每名平民值 10 两，' +
-    '含各地上缴，严党当前每盘剥一人实收 ' + formatNumber.format(silverPerCitizen * tributeMultipliers[palacesBuilt]) +
-    ' 两。倒严期间，平民可繁殖时有 50% 概率生两个。';
+  const draftPrice = policy === 'palace' ? palacePrices[palacesBuilt - 1] : palacePrice();
+  byId('palace-detail').textContent = '前五座宫殿扩大清流保护圈。营建持续 10 秒，严阁老绕宫殿巡游，平民繁殖率由 80% 降至 56%。' +
+    (draftPrice === undefined ? '' : '每秒随机征用 ' + palaceDraftRate(draftPrice) + ' 名平民，被征用者的财富全部损耗。');
+  byId('dao-detail').textContent = '按缩减体积比例查抄私银。严阁老吞食平民时，取得该平民的身价。倒严期间，平民可繁殖时有 50% 概率生两个。' +
+    '当前倒严生效 10 秒，结束后冷却 ' + formatSilver.format(daoCooldown() / rate) + ' 秒。';
+  byId('qing-status').textContent = '清流持银 ' + formatSilver.format(qing.silver) +
+    ' 两 · 保护半径 ' + formatNumber.format(qingRadius()) + ' · 继承比例 ' +
+    formatSilver.format(inheritanceRatio() * 100) + '%';
+  byId('citizen-wealth-limit').textContent = '平民身价上限 ' + formatNumber.format(citizenWealthCap()) + ' 两';
   const relief = byId('relief');
   relief.disabled = !placingShelter && !canSpend(shelterPrice());
   relief.setAttribute('aria-pressed', placingShelter);
@@ -658,11 +839,13 @@ for (const [id, details] of Object.entries(policies)) {
       const cost = palacePrice();
       silver = Math.max(0, silver - cost);
       palaceSpent += cost;
+      const previousDaoCooldown = daoCooldown();
       palacesBuilt++;
+      if (ready.dao > tick) ready.dao = Math.max(tick, ready.dao - (previousDaoCooldown - daoCooldown()));
     }
     policy = id;
     policyEnd = tick + details.duration;
-    ready[id] = policyEnd + details.cooldown;
+    ready[id] = policyEnd + (id === 'dao' ? daoCooldown() : details.cooldown);
     draw();
   });
 }
@@ -680,7 +863,7 @@ field.addEventListener('click', event => {
   shelters.push({
     x: Math.max(shelterRadius, Math.min(width - shelterRadius, x)),
     y: Math.max(shelterRadius, Math.min(height - shelterRadius, y)),
-    silver: cost, contacts: new Set()
+    silver: cost, total: cost, contacts: new Set()
   });
   silver = Math.max(0, silver - cost);
   placingShelter = false;

@@ -1,0 +1,110 @@
+{
+  "setting": {
+    "es6": true,
+    "postcss": true,
+    "minified": true,
+    "uglifyFileName": false,
+    "enhance": true,
+    "packNpmRelationList": [],
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    },
+    "useCompilerPlugins": false,
+    "compileWorklet": false,
+    "uploadWithSourceMap": true,
+    "packNpmManually": false,
+    "minifyWXSS": true,
+    "minifyWXML": true,
+    "localPlugins": false,
+    "disableUseStrict": false,
+    "condition": false,
+    "swc": false,
+    "disableSWC": true
+  },
+  "compileType": "game",
+  "simulatorPluginLibVersion": {},
+  "packOptions": {
+    "ignore": [
+      {
+        "type": "folder",
+        "value": ".screenshots"
+      },
+      {
+        "type": "folder",
+        "value": ".trae"
+      },
+      {
+        "type": "folder",
+        "value": ".trae-html-share-packages"
+      },
+      {
+        "type": "folder",
+        "value": "design-atlas"
+      },
+      {
+        "type": "file",
+        "value": "index.html"
+      },
+      {
+        "type": "file",
+        "value": "三龙.jpg"
+      },
+      {
+        "type": "file",
+        "value": "嘉靖.jpg"
+      },
+      {
+        "type": "file",
+        "value": "嘉靖_Q版_144x144.png"
+      },
+      {
+        "type": "folder",
+        "value": "嘉靖模拟器_参考资料"
+      },
+      {
+        "type": "file",
+        "value": "打开续章工作站-嘉靖模拟器-p-ebf7590cde433351.cmd"
+      },
+      {
+        "type": "file",
+        "value": "汉匈战争游戏机制需求规格说明书_v1.0.md"
+      },
+      {
+        "type": "file",
+        "value": "汉匈战争游戏机制需求规格说明书_v1.0.pdf"
+      },
+      {
+        "type": "file",
+        "value": "汉匈战争游戏机制需求规格说明书_v1.1.md"
+      },
+      {
+        "type": "file",
+        "value": "汉匈战争游戏机制需求规格说明书_v1.1.pdf"
+      },
+      {
+        "type": "file",
+        "value": "汉匈战争游戏机制需求规格说明书_v1.2.md"
+      },
+      {
+        "type": "file",
+        "value": "汉匈战争游戏机制需求规格说明书_v1.2.pdf"
+      },
+      {
+        "type": "file",
+        "value": "汉武帝模拟器.html"
+      },
+      {
+        "type": "folder",
+        "value": "续章资料"
+      }
+    ],
+    "include": []
+  },
+  "isGameTourist": false,
+  "appid": "wx038ab051c6729a44",
+  "editorSetting": {},
+  "libVersion": "3.18.2",
+  "cloudfunctionRoot": "cloudfunctions/"
+}
